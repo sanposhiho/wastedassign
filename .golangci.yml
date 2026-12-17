@@ -1,0 +1,10 @@
+version: "2"
+
+formatters:
+  enable:
+    - goimports
+
+linters:
+  default: standard
+  enable:
+    - modernize

@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
@@ -30,7 +31,7 @@ type wastedAssignStruct struct {
 	reason string
 }
 
-func run(pass *analysis.Pass) (interface{}, error) {
+func run(pass *analysis.Pass) (any, error) {
 	// Plundered from buildssa.Run.
 	prog := ssa.NewProgram(pass.Fset, ssa.NaiveForm)
 
@@ -104,26 +105,33 @@ func run(pass *analysis.Pass) (interface{}, error) {
 	var wastedAssignMap []wastedAssignStruct
 
 	for _, sf := range srcFuncs {
+		locals := make(map[ssa.Value]struct{}, len(sf.Locals))
+		for _, l := range sf.Locals {
+			locals[l] = struct{}{}
+		}
+
 		for _, bl := range sf.Blocks {
-			blCopy := *bl
-			for _, ist := range bl.Instrs {
-				blCopy.Instrs = rmInstrFromInstrs(blCopy.Instrs, ist)
+			for i, ist := range bl.Instrs {
 				if _, ok := ist.(*ssa.Store); !ok {
 					continue
 				}
 
+				if ist.Pos() == 0 || typeSwitchPos[pass.Fset.Position(ist.Pos()).Line] {
+					continue
+				}
+
+				// Only the instructions after the store are relevant.
+				blCopy := *bl
+				blCopy.Instrs = bl.Instrs[i+1:]
+
 				var buf [10]*ssa.Value
 				for _, op := range ist.Operands(buf[:0]) {
-					if (*op) == nil || !opInLocals(sf.Locals, op) {
+					if (*op) == nil || !opInLocals(locals, op) {
 						continue
 					}
 
 					reason := isNextOperationToOpIsStore([]*ssa.BasicBlock{&blCopy}, op, nil)
 					if reason == notWasted {
-						continue
-					}
-
-					if ist.Pos() == 0 || typeSwitchPos[pass.Fset.Position(ist.Pos()).Line] {
 						continue
 					}
 
@@ -244,29 +252,10 @@ func rmSameBlock(bls []*ssa.BasicBlock, currentBl *ssa.BasicBlock) []*ssa.BasicB
 }
 
 func containReassignedSoon(ws []wastedReason) bool {
-	for _, w := range ws {
-		if w == reassignedSoon {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ws, reassignedSoon)
 }
 
-func rmInstrFromInstrs(instrs []ssa.Instruction, instrToRm ssa.Instruction) []ssa.Instruction {
-	var rto []ssa.Instruction
-	for _, i := range instrs {
-		if i != instrToRm {
-			rto = append(rto, i)
-		}
-	}
-	return rto
-}
-
-func opInLocals(locals []*ssa.Alloc, op *ssa.Value) bool {
-	for _, l := range locals {
-		if *op == ssa.Value(l) {
-			return true
-		}
-	}
-	return false
+func opInLocals(locals map[ssa.Value]struct{}, op *ssa.Value) bool {
+	_, ok := locals[*op]
+	return ok
 }
