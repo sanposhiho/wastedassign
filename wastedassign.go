@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
@@ -30,7 +31,7 @@ type wastedAssignStruct struct {
 	reason string
 }
 
-func run(pass *analysis.Pass) (interface{}, error) {
+func run(pass *analysis.Pass) (any, error) {
 	// Plundered from buildssa.Run.
 	prog := ssa.NewProgram(pass.Fset, ssa.NaiveForm)
 
@@ -244,12 +245,7 @@ func rmSameBlock(bls []*ssa.BasicBlock, currentBl *ssa.BasicBlock) []*ssa.BasicB
 }
 
 func containReassignedSoon(ws []wastedReason) bool {
-	for _, w := range ws {
-		if w == reassignedSoon {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ws, reassignedSoon)
 }
 
 func rmInstrFromInstrs(instrs []ssa.Instruction, instrToRm ssa.Instruction) []ssa.Instruction {
